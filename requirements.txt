@@ -1,10 +1,16 @@
 miniflux
-openai
+# 不再用 openai SDK（31MB，其中 types/ 19MB 全是 pydantic 响应模型），
+# 只用到 /chat/completions 一个接口，改用 httpx2 直接发请求。
+httpx2
+# 图片预热用。本来是 markdownify 的传递依赖（镜像里已 4.15.0），
+# 这里显式固定：功能直接依赖它，不能指望别的包什么时候把传递依赖抽掉。
+# 只用内置 html.parser，不装 lxml（省 ~25MB）。
+beautifulsoup4
 markdownify
 markdown
 PyYAML
+# 可视化编辑需要往返读写注释与引用。
+ruamel.yaml>=0.18.10,<0.20
 flask
 feedgen
 schedule
-ratelimit
-google-genai

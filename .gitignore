@@ -164,6 +164,11 @@ cython_debug/
 
 /config.yml
 /entries.json
+# entries.json 损坏时会被改名隔离（core/process_entries.py:_quarantine_corrupt）
+/entries.json.corrupt-*
+# 原子写入用的临时文件，正常不会残留
+/.entries-*.tmp
+/entries.json.bak
 .idea
 ai_news.json
 img.png

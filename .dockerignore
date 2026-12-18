@@ -1,0 +1,12 @@
+.git
+.github
+tests
+__pycache__
+*.pyc
+*.pyo
+.DS_Store
+config.yml
+config.yml.bak
+entries.json
+ai_news.json
+feeds_status.json

@@ -1,0 +1,1488 @@
+<!DOCTYPE html>
+<!-- Miniflux AI 管理控制台：通过现有 Flask 路由提供自包含页面，集中处理任务、诊断、配置和账号操作。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Miniflux AI · 管理控制台</title>
+<script>
+  // 首次绘制前解析主题，避免恢复手动选择时闪过另一套配色。
+  (() => {
+    const storageKey = 'miniflux-ai.theme';
+    const systemTheme = matchMedia('(prefers-color-scheme: dark)');
+    let preference = 'system';
+    let button;
+
+    /**
+     * 应用主题偏好并同步切换按钮；跟随系统时由当前系统外观决定实际配色。
+     * @param {string|null} value 用户偏好或浏览器存储值
+     * @returns {void} 更新页面配色和按钮的无障碍状态
+     */
+    function applyPreference(value) {
+      preference = value === 'light' || value === 'dark' ? value : 'system';
+      const dark = preference === 'system' ? systemTheme.matches : preference === 'dark';
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      if (button) {
+        button.setAttribute('aria-pressed', String(dark));
+        button.title = dark ? '切换为浅色' : '切换为深色';
+      }
+    }
+
+    try {
+      applyPreference(localStorage.getItem(storageKey));
+    } catch {
+      // 禁用浏览器存储时仍可使用系统主题和当前页面的手动选择。
+      applyPreference('system');
+    }
+
+    systemTheme.addEventListener('change', () => {
+      if (preference === 'system') applyPreference(preference);
+    });
+
+    window.addEventListener('storage', event => {
+      if (event.key === storageKey || event.key === null) applyPreference(event.newValue);
+    });
+
+    document.addEventListener('DOMContentLoaded', () => {
+      button = document.getElementById('theme-toggle');
+      applyPreference(preference);
+      button.addEventListener('click', () => {
+        // 以当前实际配色为准，首次点击也能直接切换到另一种主题。
+        applyPreference(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+        try {
+          localStorage.setItem(storageKey, preference);
+        } catch {
+          // 当前页面已应用主题，存储受限时无需撤回选择。
+        }
+      });
+    });
+  })();
+</script>
+<style>
+  :root {
+    color-scheme: light;
+    --canvas: #f6f7f4;
+    --surface: #fff;
+    --ink: #1c2923;
+    --muted: #53645b;
+    --line: #dce3dc;
+    --control-line: #85978a;
+    --control-surface: #fcfdfb;
+    --green: #195a43;
+    --tint: #eaf2eb;
+    --primary-fill: var(--green);
+    --primary-hover: #104632;
+    --primary-ink: #fff;
+    --inset: #ecefea;
+    --table-head: #f0f4ee;
+    --warn: #87540a;
+    --warn-tint: #fff1d8;
+    --error: #a62f32;
+    --error-tint: #fceaea;
+    --switch-line: #758c7e;
+    --switch-off: #dce5de;
+    --switch-thumb: #fff;
+    --radius: 12px;
+    --shadow: 0 1px 2px #23372a09;
+    --overlay-shadow: 0 6px 24px #142b232b;
+    --scrim: #142b2370;
+    --gutter: clamp(24px, 3vw, 44px);
+    --mono: "SF Mono", "Cascadia Code", Consolas, monospace;
+    --sans: "Inter", system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --canvas: #131916;
+    --surface: #1c2520;
+    --ink: #e8efe9;
+    --muted: #afc0b5;
+    --line: #35443b;
+    --control-line: #74877b;
+    --control-surface: #161e19;
+    --green: #a3d3b4;
+    --tint: #293c31;
+    --primary-hover: #bee4cb;
+    --primary-ink: #15261b;
+    --inset: #161e19;
+    --table-head: #243129;
+    --warn: #f2c182;
+    --warn-tint: #40301e;
+    --error: #f5abab;
+    --error-tint: #44292a;
+    --switch-line: var(--control-line);
+    --switch-off: #35443b;
+    --switch-thumb: #e8efe9;
+    --shadow: 0 1px 2px #0003;
+    --overlay-shadow: 0 8px 26px #0006;
+    --scrim: #0009;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--canvas); color: var(--ink); font: 14px/1.55 var(--sans); }
+  h1, h2, h3, p, dl, dd { margin: 0; }
+  button, input, textarea, select { font: inherit; }
+  a { color: inherit; }
+  :focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+  .skip { position: fixed; top: 12px; left: 12px; z-index: 8; transform: translateY(-160%); }
+  .skip:focus { transform: none; }
+  .shell { display: grid; grid-template-columns: 204px minmax(0, 1fr); min-height: 100dvh; }
+  .rail { position: sticky; top: 0; height: 100dvh; display: flex; flex-direction: column; background: var(--surface); border-inline-end: 1px solid var(--line); padding: 24px 16px 20px; }
+  .brand { display: flex; align-items: center; gap: 11px; min-width: 0; }
+  .rail .brand { margin: 0 8px 28px; }
+  .mark { width: 36px; height: 36px; border-radius: 9px; background: var(--tint); color: var(--green); display: grid; place-items: center; flex: none; }
+  /* 用同心弧和圆点绘制订阅标识，避免启动时额外加载图标资源。 */
+  .rss { width: 17px; height: 17px; position: relative; background: radial-gradient(circle at 2.5px 14.5px, currentColor 2px, transparent 2.6px); }
+  .rss::before, .rss::after { content: ""; position: absolute; bottom: 0; left: 0; border: 2px solid currentColor; border-bottom: 0; border-left: 0; border-radius: 0 100% 0 0; }
+  .rss::before { width: 11px; height: 11px; }
+  .rss::after { width: 17px; height: 17px; }
+  .brand strong { display: block; font-size: 16px; letter-spacing: -.025em; line-height: 1.2; white-space: nowrap; }
+  .nav { display: grid; gap: 4px; }
+  .nav a { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: 8px; color: var(--muted); text-decoration: none; white-space: nowrap; }
+  .nav a:hover { background: var(--canvas); color: var(--ink); }
+  .nav a[aria-current] { background: var(--tint); color: var(--green); font-weight: 700; }
+  .nav-icon { flex: 0 0 18px; width: 18px; height: 18px; position: relative; opacity: .95; }
+  .nav-icon::before, .nav-icon::after { content: ""; position: absolute; }
+  .nav-icon.overview { background: linear-gradient(currentColor 0 0) 1px 1px / 7px 7px no-repeat, linear-gradient(currentColor 0 0) 10px 1px / 7px 7px no-repeat, linear-gradient(currentColor 0 0) 1px 10px / 7px 7px no-repeat, linear-gradient(currentColor 0 0) 10px 10px / 7px 7px no-repeat; border-radius: 3px; }
+  .nav-icon.config::before { inset: 1px 2px; border: 1.5px solid; border-radius: 3px; }
+  .nav-icon.config::after { top: 6px; left: 6px; width: 6px; height: 1.5px; background: currentColor; box-shadow: 0 4px currentColor; }
+  .nav-icon.logs::before { inset: 2px 0; border: 1.5px solid; border-radius: 3px; }
+  .nav-icon.logs::after { content: "›_"; inset: 1px 3px; font: 11px/16px var(--mono); }
+  .nav-icon.account::before { inset: 1px 5px 9px; border: 1.5px solid; border-radius: 50%; }
+  .nav-icon.account::after { inset: 11px 2px 1px; border: 1.5px solid; border-radius: 7px 7px 3px 3px; }
+  .workspace { min-width: 0; }
+  .topbar { max-width: 1440px; min-height: 56px; margin-inline: auto; padding: 4px var(--gutter); display: flex; gap: 16px; align-items: center; justify-content: flex-end; }
+  .topbar-title { display: none; margin-inline-end: auto; font-size: 13px; font-weight: 700; }
+  .identity { display: flex; min-width: 0; gap: 8px; align-items: center; }
+  .avatar { display: grid; place-items: center; width: 30px; height: 30px; flex: none; border-radius: 50%; background: var(--tint); color: var(--green); font-weight: 750; }
+  .user { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+  main { max-width: 1440px; margin-inline: auto; padding: 16px var(--gutter) 48px; }
+  .view { min-width: 0; }
+  .view h1:focus { outline: none; }
+  .page-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 24px; }
+  .page-head h1 { font-size: clamp(25px, 2.6vw, 34px); line-height: 1.2; font-weight: 720; }
+  .page-head p { margin-top: 6px; color: var(--muted); overflow-wrap: anywhere; }
+  .head-actions, .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .head-actions { justify-content: flex-end; }
+  .updated { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .button { min-height: 40px; display: inline-flex; justify-content: center; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; background: var(--surface); color: var(--ink); font-weight: 600; text-decoration: none; cursor: pointer; white-space: nowrap; }
+  .button:hover:not(:disabled) { background: var(--tint); border-color: var(--control-line); }
+  .button:active:not(:disabled) { box-shadow: inset 0 0 0 1px currentColor; }
+  .button:disabled { opacity: .56; cursor: default; }
+  .button.primary { background: var(--primary-fill); color: var(--primary-ink); border-color: var(--primary-fill); }
+  .button.primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
+  .button.primary:disabled { background: var(--canvas); color: var(--muted); border-color: var(--line); opacity: 1; }
+  .button.quiet { background: transparent; border-color: transparent; color: var(--muted); }
+  .theme-toggle.button { flex: none; width: 44px; min-height: 44px; padding: 0; }
+  .theme-toggle svg { width: 20px; height: 20px; }
+  .theme-toggle .theme-sun, [data-theme="dark"] .theme-toggle .theme-moon { display: none; }
+  [data-theme="dark"] .theme-toggle .theme-sun { display: block; }
+  .glyph { font: 18px/1 var(--sans); font-weight: 500; }
+  .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 16px; }
+  .metric { margin-block: 16px; padding-inline: 20px; min-width: 0; }
+  .metric + .metric { border-inline-start: 1px solid var(--line); }
+  .metric dt { color: var(--muted); font-size: 13px; font-weight: 600; }
+  .metric dd { margin: 4px 0; font-size: clamp(24px, 3vw, 36px); line-height: 1.15; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.025em; overflow-wrap: anywhere; }
+  .metric p { color: var(--muted); font-size: 12px; }
+  .metric[data-state="warn"] dd { color: var(--warn); }
+  .dashboard { display: grid; grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr); gap: 16px; }
+  .prefetch-panel { margin-bottom: 16px; }
+  .prefetch-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0 0 12px; }
+  .prefetch-stat { min-width: 0; padding-inline: 12px; overflow-wrap: anywhere; }
+  .prefetch-stat:first-child { padding-inline-start: 0; }
+  .prefetch-stat + .prefetch-stat { border-inline-start: 1px solid var(--line); }
+  .prefetch-stat dd { margin-top: 4px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .prefetch-stat dd.hint { font-weight: 400; }
+  .prefetch-target { padding-block: 12px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+  .prefetch-target h3 { font-size: 14px; margin-bottom: 4px; }
+  .prefetch-target summary { min-height: 44px; padding-block: 10px; color: var(--green); cursor: pointer; font-weight: 600; }
+  #prefetch-target-rules { margin-bottom: 8px; }
+  #prefetch-target-feeds { margin: 8px 0 0; padding-inline-start: 20px; }
+  #prefetch-target-feeds li + li { margin-top: 4px; }
+  #prefetch-actions .button { min-height: 44px; }
+  #prefetch-job .job { display: block; padding: 12px 0; border-block-start: 1px solid var(--line); }
+  .button.danger { color: var(--error); }
+  .button.danger:hover:not(:disabled) { background: var(--error-tint); border-color: var(--error); }
+  .panel { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 16px 20px; border-bottom: 1px solid var(--line); }
+  .panel-head h2 { font-size: 16px; line-height: 1.35; font-weight: 700; }
+  .panel-body { padding: 16px 20px; }
+  .span-all { grid-column: 1 / -1; }
+  .jobs-panel { display: flex; flex-direction: column; }
+  #jobs { display: grid; flex: 1; }
+  .job { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .job:first-child { padding-top: 0; }
+  .job:last-child { padding-bottom: 0; border-bottom: 0; }
+  .job h3 { font-size: 14px; margin-bottom: 4px; }
+  .job p { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+  .job .reason { margin-top: 4px; color: var(--warn); }
+  .job .button { min-height: 36px; font-size: 12px; }
+  .state { display: inline-flex; gap: 6px; align-items: center; border-radius: 6px; padding: 3px 8px; font-size: 12px; line-height: 1.5; background: var(--canvas); color: var(--muted); white-space: nowrap; font-weight: 600; }
+  .state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .state[data-tone="ok"] { color: var(--green); }
+  .state[data-tone="warn"] { background: var(--warn-tint); color: var(--warn); }
+  .state[data-tone="err"] { background: var(--error-tint); color: var(--error); }
+  .job-title { display: flex; gap: 7px; align-items: baseline; flex-wrap: wrap; }
+  .kv { display: grid; grid-template-columns: auto minmax(0, 1fr); font-size: 13px; }
+  .kv > * { padding: 7px 0; border-bottom: 1px solid var(--line); }
+  .kv > :nth-last-child(-n+2) { border: 0; }
+  .kv dt { color: var(--muted); padding-inline-end: 15px; }
+  .kv dd { overflow-wrap: anywhere; }
+  .kv code, .cfg-source-file, .mono { font: 12px/1.5 var(--mono); overflow-wrap: anywhere; }
+  .hint { color: var(--muted); font-size: 12px; }
+  .feedback { margin-top: 12px; color: var(--muted); overflow-wrap: anywhere; }
+  .feedback[data-tone="err"], .inline-error { color: var(--error); }
+  .feedback[data-tone="ok"] { color: var(--green); }
+  .diagnosis { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 14px; }
+  .diagnosis-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .table-scroll { overflow: auto; max-height: 400px; border: 1px solid var(--line); border-radius: 9px; margin: 10px 0; }
+  table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 13px; }
+  th, td { padding: 9px 11px; border-bottom: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  th { position: sticky; top: 0; z-index: 1; background: var(--table-head); font-weight: 650; }
+  th:first-child, td:first-child { white-space: normal; min-width: 145px; text-align: left; overflow-wrap: anywhere; }
+  td:first-child small { display: block; color: var(--muted); }
+  tbody tr:last-child td { border-bottom: 0; }
+  .editor-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: center; }
+  .editor-footer { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .terminal { color-scheme: dark; border-radius: 8px; border: 1px solid var(--control-line); background: #1e2924; color: #e5ede7; font: 13px/1.65 var(--mono); }
+  textarea.terminal { width: 100%; min-height: 55vh; resize: vertical; padding: 14px; tab-size: 2; display: block; }
+  pre.terminal { margin: 0; padding: 14px; height: min(60dvh, 640px); min-height: 250px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .terminal::placeholder { color: #b5c8bc; }
+  .log-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .switch { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding-inline: 5px; cursor: pointer; }
+  input[type="checkbox"] { accent-color: var(--green); width: 17px; height: 17px; }
+  .field { display: grid; gap: 5px; font-weight: 650; }
+  .field input, .log-controls input[type="search"] { color: var(--ink); background: var(--control-surface); border: 1px solid var(--control-line); border-radius: 8px; padding: 8px 12px; min-width: 0; min-height: 44px; }
+  .account-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
+  .form-body { display: grid; gap: 12px; justify-items: stretch; }
+  .form-body .button { justify-self: start; }
+  .login-screen { position: relative; min-height: 100dvh; display: grid; place-items: center; padding: 64px 24px 24px; }
+  .login-tools { position: absolute; inset-block-start: 12px; inset-inline-end: var(--gutter); }
+  .login-card { display: grid; gap: 13px; width: min(100%, 410px); padding: clamp(22px, 5vw, 34px); }
+  .login-card .brand { margin-bottom: 8px; }
+  .login-card h1 { font-size: 27px; line-height: 1.2; letter-spacing: -.04em; }
+  .login-card .button { width: 100%; }
+  .session-check { min-height: 100dvh; display: grid; place-items: center; color: var(--muted); }
+  .toasts { position: fixed; z-index: 5; inset: auto 16px 16px auto; width: min(380px, calc(100% - 32px)); display: grid; gap: 8px; pointer-events: none; }
+  .toast { background: var(--surface); box-shadow: var(--overlay-shadow); border: 1px solid var(--line); border-inline-start: 4px solid var(--green); border-radius: 9px; padding: 10px 13px; overflow-wrap: anywhere; }
+  .toast[data-tone="err"] { border-inline-start-color: var(--error); }
+  dialog { max-width: min(400px, calc(100% - 32px)); padding: 22px; color: var(--ink); }
+  dialog::backdrop { background: var(--scrim); }
+  dialog p { color: var(--muted); margin: 8px 0 16px; }
+  dialog .actions { justify-content: flex-end; }
+  .cfg-toolbar { position: sticky; top: 8px; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 12px 16px; }
+  .cfg-toolbar .editor-meta { justify-content: flex-start; }
+  .cfg-toolbar .feedback { flex-basis: 100%; margin: 0; }
+  .cfg-source-file { color: var(--muted); }
+  .cfg-modes { display: flex; flex-wrap: wrap; gap: 4px; width: fit-content; margin: 12px 0; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--inset); }
+  .cfg-modes .button { border-color: transparent; background: transparent; color: var(--muted); }
+  .cfg-modes .button[aria-pressed="true"] { color: var(--ink); border-color: var(--line); background: var(--surface); box-shadow: var(--shadow); font-weight: 700; }
+  .cfg-nav .button[aria-current="true"] { color: var(--green); background: var(--tint); font-weight: 700; }
+  .cfg-layout { display: grid; grid-template-columns: minmax(160px, 22%) minmax(0, 1fr); gap: 16px; align-items: start; }
+  .cfg-nav { display: grid; gap: 4px; padding: 8px; }
+  .cfg-nav .button { justify-content: space-between; min-height: 44px; border-color: transparent; background: transparent; }
+  .cfg-nav .button[data-edited="true"]::after { content: "•"; color: var(--green); font-size: 16px; }
+  .cfg-picker { display: none; }
+  .cfg-loading { padding: 24px; color: var(--muted); }
+  .cfg-group-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 12px; padding-block: 18px; }
+  .cfg-group-head .hint { margin-top: 5px; }
+  #cfg-group-hint { grid-column: 1 / -1; }
+  #cfg-group-switch { grid-area: 1 / 2; }
+  .cfg-group-switch-target { display: flex; align-items: center; gap: 10px; min-width: 44px; min-height: 44px; cursor: pointer; }
+  .cfg-group-switch-label { color: var(--muted); font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .cfg-fieldset { margin: 0; min-width: 0; border: 0; }
+  .cfg-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 19px 16px; }
+  .cfg-field { display: grid; align-content: start; min-width: 0; gap: 5px; }
+  .cfg-field > .cfg-label { font-weight: 650; }
+  .cfg-input { min-width: 0; width: 100%; min-height: 44px; border: 1px solid var(--control-line); border-radius: 8px; padding: 8px 12px; color: var(--ink); background: var(--control-surface); }
+  /* 保留原生选择交互，统一箭头与单位后缀的右侧留白。 */
+  @media (forced-colors: none) {
+    select.cfg-input {
+      appearance: none;
+      padding-inline-end: 32px;
+      background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+      background-position: right 16px center, right 12px center;
+      background-size: 4px 4px;
+      background-repeat: no-repeat;
+    }
+  }
+  textarea.cfg-input { min-height: 104px; resize: vertical; }
+  .cfg-input[aria-invalid="true"] { border-color: var(--error); }
+  .cfg-inherited { background: var(--canvas); }
+  .cfg-source-row { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; }
+  .cfg-source-row .hint { overflow-wrap: anywhere; }
+  .cfg-source-action.button { min-height: 44px; padding-inline: 8px; color: var(--green); }
+  .cfg-note { margin-top: 12px; }
+  .cfg-advanced { border-top: 1px solid var(--line); }
+  .cfg-advanced summary { padding-block: 11px; min-height: 44px; font-weight: 650; cursor: pointer; }
+  .cfg-advanced[open] .cfg-field { padding-bottom: 8px; }
+  .cfg-list { display: grid; gap: 8px; }
+  .cfg-list-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .cfg-unit-control { position: relative; }
+  .cfg-unit-control .cfg-input { padding-inline-end: 64px; }
+  .cfg-input-unit { position: absolute; inset-inline-end: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 13px; pointer-events: none; }
+  .cfg-switch-line { display: flex; justify-self: start; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+  input.cfg-switch { appearance: none; flex: 0 0 44px; width: 44px; height: 26px; margin: 0; padding: 3px; border: 1px solid var(--switch-line); border-radius: 99px; background: var(--switch-off); cursor: pointer; }
+  .cfg-switch::before { content: ""; display: block; width: 18px; height: 18px; border-radius: 50%; background: var(--switch-thumb); box-shadow: 0 0 0 1px var(--switch-line); }
+  .cfg-switch:checked { border-color: var(--primary-fill); background: var(--primary-fill); }
+  .cfg-switch:checked::before { margin-inline-start: 18px; background: var(--primary-ink); box-shadow: none; }
+  .cfg-section-settings[open] > summary { margin-bottom: 10px; }
+  .cfg-feed-picker { border: 1px solid var(--line); border-radius: 8px; padding-inline: 12px; }
+  .cfg-feed-picker summary { min-height: 44px; padding-block: 10px; font-weight: 650; cursor: pointer; }
+  .cfg-feed-picker[open] { padding-bottom: 9px; }
+  .cfg-feed-picker .hint { margin-top: 5px; }
+  .cfg-feed-results { max-height: 260px; overflow: auto; }
+  .cfg-feed-option { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 9px; align-items: center; min-height: 44px; padding: 6px 4px; cursor: pointer; }
+  .cfg-feed-option + .cfg-feed-option { border-top: 1px solid var(--line); }
+  .cfg-feed-option small { display: block; overflow-wrap: anywhere; }
+  .cfg-list-row .button, .cfg-add { min-height: 44px; }
+  .cfg-add { justify-self: start; }
+  .cfg-agents { margin-bottom: 20px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+  .cfg-agent-actions { margin-top: 8px; }
+  #cfg-fieldset :is(input, button, select, textarea, summary),
+  .cfg-group-head :is(h2, input, select), .cfg-modes button { scroll-margin-top: 180px; }
+  @media (min-width: 1181px) and (min-height: 560px) {
+    /* 编辑长表单时，让分组入口随保存栏保持可达。 */
+    .cfg-nav { position: sticky; top: 96px; }
+  }
+  @media (pointer: coarse) {
+    .button, .job .button, .switch { min-height: 44px; }
+  }
+  @media (max-width: 980px) {
+    .cfg-toolbar { top: 68px; }
+  }
+  @media (max-width: 1180px), (max-width: 1366px) and (pointer: coarse) {
+    /* 平板横屏可能同时显示两级侧栏，把配置分组移入表单标题以留出字段宽度。 */
+    .cfg-layout { grid-template-columns: minmax(0, 1fr); }
+    .cfg-nav { display: none; }
+    /* 字段组和辅助技术仍通过语义标题识别当前分组。 */
+    #cfg-group-title { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+    .cfg-picker { display: block; grid-area: 1 / 1; width: auto; max-width: 100%; justify-self: start; color: var(--green); font-weight: 650; }
+    #view-config .page-head { margin-bottom: 16px; }
+    .cfg-toolbar { padding-block: 8px; }
+    .cfg-toolbar .button, .cfg-modes .button { min-height: 44px; }
+    .cfg-modes { margin-block: 12px; }
+    .cfg-group-head { padding-block: 12px; }
+  }
+  @media (max-width: 560px) {
+    .cfg-toolbar { top: 54px; }
+    .cfg-fields { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+    .cfg-input { font-size: 16px; }
+  }
+  @media (max-width: 1180px) {
+    .shell { grid-template-columns: 178px minmax(0, 1fr); }
+    .rail { padding-inline: 12px; }
+    main { padding-inline: 24px; }
+  }
+  @media (max-width: 980px) {
+    .shell { display: block; }
+    .rail { height: auto; z-index: 3; padding: 9px 24px; flex-direction: row; align-items: center; justify-content: space-between; gap: 14px; border-inline-end: 0; box-shadow: inset 0 -1px var(--line); }
+    .rail .brand { margin: 0; }
+    .nav { display: flex; }
+    .nav a { gap: 6px; min-height: 44px; padding-inline: 9px; }
+    .topbar { min-height: 53px; padding: 4px 24px; }
+  }
+  @media (max-width: 700px) {
+    .dashboard, .account-grid { grid-template-columns: 1fr; gap: 14px; }
+    .metric { margin-block: 12px; padding-inline: 12px; }
+    .page-head { align-items: flex-start; }
+    .updated { flex-basis: 100%; text-align: right; }
+  }
+  @media (max-width: 560px) {
+    .rail { display: block; padding: 0; }
+    .rail .brand { display: none; }
+    .nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; padding: 5px; }
+    .nav a { justify-content: center; font-size: 12px; gap: 5px; padding-inline: 2px; }
+    .nav-icon { transform: scale(.82); margin-inline: -1px; }
+    .topbar { padding-inline: 12px; gap: 8px; }
+    .topbar-title { display: block; }
+    /* 窄屏优先保留主题、用户名和退出入口，头像与用户名表达同一身份。 */
+    .topbar .avatar { display: none; }
+    .login-tools { inset-inline-end: 12px; }
+    main { padding: 12px 12px 28px; }
+    .page-head { margin-bottom: 15px; align-items: flex-start; }
+    .page-head p { font-size: 13px; }
+    #view-overview .page-head { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+    .head-actions { justify-content: space-between; width: 100%; }
+    .head-actions .updated { flex-basis: auto; text-align: start; }
+    .metric dt { font-size: 12px; }
+    .metric p { font-size: 12px; }
+    .panel-head { padding: 12px 13px; }
+    .panel-body { padding: 13px; }
+    /* 两项容量统计并排，保留期限放到次要信息行，避免窄屏数字和单位折行。 */
+    .prefetch-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .prefetch-stat:last-child { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 8px; border: 0; padding: 4px 0 0; }
+    .prefetch-stat:last-child dd { font-size: 12px; font-weight: 600; }
+    #prefetch-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #prefetch-actions .primary { grid-column: 1 / -1; }
+    .button, .job .button { min-height: 44px; padding-inline: 9px; }
+    .user { max-width: 106px; }
+    .log-controls { width: 100%; }
+    .log-controls input[type="search"] { width: 100%; }
+    textarea.terminal, .field input, .log-controls input[type="search"] { font-size: 16px; }
+    textarea.terminal { min-height: 50dvh; }
+    .editor-actions { width: 100%; }
+    .editor-actions .button { flex: 1; }
+    .cfg-toolbar { padding: 8px 10px; }
+    .cfg-source-shortcut { display: none; }
+    .cfg-toolbar .editor-actions { width: auto; flex: 1 0 auto; flex-wrap: nowrap; justify-content: flex-end; }
+    .cfg-toolbar .editor-actions .button { flex: 0 0 auto; }
+    #view-config .page-head { margin-bottom: 15px; }
+    .cfg-section-settings { border-top: 0; }
+    .cfg-section-settings[open] > summary { margin-bottom: 4px; }
+  }
+</style>
+</head>
+<body>
+<div class="session-check" id="session-check" role="status">正在检查登录状态…</div>
+<div class="login-screen" id="login-screen" hidden>
+  <div class="login-tools" id="login-tools">
+    <button class="button quiet theme-toggle" id="theme-toggle" type="button" aria-label="深色主题" aria-pressed="false" title="切换为深色">
+      <svg class="theme-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <path d="M20.9 13.35A9 9 0 0 1 10.65 3.1 9 9 0 1 0 20.9 13.35Z"/>
+      </svg>
+      <svg class="theme-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true" focusable="false">
+        <circle cx="12" cy="12" r="4"/>
+        <path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42m0-14.14-1.42 1.42m-11.3 11.3-1.42 1.42"/>
+      </svg>
+    </button>
+  </div>
+  <form class="panel login-card" id="login-form">
+    <div class="brand"><span class="mark" aria-hidden="true"><i class="rss"></i></span><strong>Miniflux AI</strong></div>
+    <h1>登录管理控制台</h1>
+    <p class="hint">使用 Miniflux 阅读器的管理员账号登录。</p>
+    <label class="field">用户名<input id="login-username" autocomplete="username" required></label>
+    <label class="field">密码<input type="password" id="login-password" autocomplete="current-password" required></label>
+    <p class="inline-error" id="login-error" role="alert" hidden></p>
+    <button class="button primary" type="submit" id="btn-login">登录</button>
+  </form>
+</div>
+
+<div class="shell" id="shell" hidden>
+  <a class="button skip" href="#main">跳到主要内容</a>
+  <aside class="rail">
+    <div class="brand"><span class="mark" aria-hidden="true"><i class="rss"></i></span><strong>Miniflux AI</strong></div>
+    <nav class="nav" aria-label="控制台导航">
+      <a href="#overview" aria-current="page"><i class="nav-icon overview" aria-hidden="true"></i>运行概览</a>
+      <a href="#config"><i class="nav-icon config" aria-hidden="true"></i>配置编辑</a>
+      <a href="#logs"><i class="nav-icon logs" aria-hidden="true"></i>运行日志</a>
+      <a href="#account"><i class="nav-icon account" aria-hidden="true"></i>账号设置</a>
+    </nav>
+  </aside>
+
+  <div class="workspace">
+    <header class="topbar">
+      <span class="topbar-title">Miniflux AI</span>
+      <div class="identity" id="topbar-identity">
+        <span class="avatar" id="avatar" aria-hidden="true">M</span>
+        <span class="user" id="hdr-user">管理员</span>
+        <button class="button quiet" id="btn-logout">退出</button>
+      </div>
+    </header>
+
+    <main id="main" tabindex="-1">
+      <section class="view" id="view-overview" aria-labelledby="title-overview">
+        <div class="page-head">
+          <div><h1 id="title-overview" tabindex="-1">运行概览</h1><p>查看摘要流水线、订阅源状态和日报进度。</p></div>
+          <div class="head-actions">
+            <span class="updated" id="hdr-updated">等待更新</span>
+            <button class="button" id="btn-refresh"><span class="glyph" aria-hidden="true">↻</span>刷新状态</button>
+          </div>
+        </div>
+
+        <div class="panel metrics">
+          <div class="metric"><dl><dt>日报素材</dt><dd id="s-entries">—</dd></dl><p>历史累计摘要</p></div>
+          <div class="metric"><dl><dt>日报待读</dt><dd id="s-news">—</dd></dl><p>当前未读状态</p></div>
+          <div class="metric" id="metric-failed"><dl><dt>异常订阅源</dt><dd id="s-failed">—</dd></dl><p>最近一次检查</p></div>
+        </div>
+
+        <section class="panel prefetch-panel" aria-labelledby="prefetch-title">
+          <div class="panel-head">
+            <h2 id="prefetch-title">图片预热</h2>
+            <span class="state" id="prefetch-mode">等待读取</span>
+          </div>
+          <div class="panel-body">
+            <dl class="prefetch-stats">
+              <div class="prefetch-stat"><dt class="hint">缓存文件</dt><dd id="prefetch-files">—</dd></div>
+              <div class="prefetch-stat"><dt class="hint">已用容量</dt><dd id="prefetch-usage">—</dd><dd class="hint" id="prefetch-limit" hidden></dd></div>
+              <div class="prefetch-stat"><dt class="hint">保留期限</dt><dd id="prefetch-retention">—</dd></div>
+            </dl>
+            <p class="feedback" id="prefetch-stats-error" hidden></p>
+            <section class="prefetch-target" aria-labelledby="prefetch-target-title" id="prefetch-target" hidden>
+              <h3 id="prefetch-target-title">预热目标</h3>
+              <p id="prefetch-target-summary"></p>
+              <details id="prefetch-target-details">
+                <summary>查看目标订阅源</summary>
+                <div class="hint" id="prefetch-target-rules"></div>
+                <p class="hint" id="prefetch-target-state" role="status"></p>
+                <ul id="prefetch-target-feeds" hidden></ul>
+              </details>
+            </section>
+            <div id="prefetch-job"></div>
+            <div class="actions" id="prefetch-actions">
+              <a class="button" href="#config" id="prefetch-settings">预热设置</a>
+              <button class="button quiet danger" type="button" id="prefetch-clear" disabled>清空缓存</button>
+            </div>
+            <p class="feedback" id="prefetch-feedback" role="status" hidden></p>
+          </div>
+        </section>
+
+        <div class="dashboard">
+          <section class="panel jobs-panel">
+            <div class="panel-head"><h2>后台任务</h2><span class="state" id="jobs-state">读取中</span></div>
+            <div class="panel-body" id="jobs"></div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head"><h2>服务与调度</h2></div>
+            <div class="panel-body">
+              <dl class="kv">
+                <dt>LLM</dt><dd><strong id="k-model">—</strong><br><code id="k-llm">—</code></dd>
+                <dt>速率与并发</dt><dd id="k-rpm">—</dd>
+                <dt>Miniflux</dt><dd><code id="k-mf">—</code><br><span id="k-interval">—</span></dd>
+                <dt>Agent</dt><dd id="k-agents">—</dd>
+                <dt>下次日报</dt><dd id="k-next-news">—</dd>
+                <dt>最新摘要</dt><dd id="k-latest">—</dd>
+              </dl>
+            </div>
+          </section>
+
+          <section class="panel span-all">
+            <div class="panel-head"><h2>连接与诊断</h2></div>
+            <div class="panel-body">
+              <div class="actions">
+                <button class="button" id="btn-test-llm">测试 LLM</button>
+                <button class="button" id="btn-test-mf">测试 Miniflux</button>
+                <button class="button" id="btn-diagnose" aria-controls="diagnose-box" aria-expanded="false">诊断未读状态</button>
+              </div>
+              <p class="feedback" id="test-llm" role="status" hidden></p>
+              <p class="feedback" id="test-mf" role="status" hidden></p>
+              <p class="feedback" id="diagnose-error" role="status" hidden></p>
+              <div class="diagnosis" id="diagnose-box" hidden>
+                <div class="diagnosis-head"><h3>未读诊断结果</h3><button class="button quiet" id="btn-close-diagnose">收起</button></div>
+                <p id="diag-summary" role="status"></p>
+                <div class="table-scroll" tabindex="0" role="region" aria-label="按订阅源查看未读诊断">
+                  <table>
+                    <thead><tr><th scope="col">订阅源</th><th scope="col">未读</th><th scope="col">会处理</th><th scope="col">已有摘要</th><th scope="col">内部源</th><th scope="col">deny_list</th></tr></thead>
+                    <tbody id="diag-rows"></tbody>
+                  </table>
+                </div>
+                <p class="hint">已有摘要的条目会保留原有未读状态。若需重新生成，可删除 Miniflux 正文开头的摘要块，再运行摘要任务。</p>
+              </div>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section class="view" id="view-config" aria-labelledby="title-config" hidden>
+        <div class="page-head"><div><h1 id="title-config" tabindex="-1">配置编辑</h1><p>管理模型、订阅规则、定时任务与图片缓存。</p></div></div>
+        <div class="panel cfg-toolbar">
+          <div class="editor-meta"><span class="state" id="cfg-state" role="status">等待读取</span></div>
+          <div class="actions editor-actions">
+            <button class="button" id="btn-reload">重新载入</button>
+            <button class="button primary" id="btn-save" disabled>保存配置</button>
+          </div>
+          <p class="feedback cfg-feedback" id="cfg-feedback" role="status" tabindex="-1" hidden></p>
+        </div>
+
+        <div class="cfg-modes" role="group" aria-label="编辑方式">
+          <button class="button" id="cfg-visual-mode" aria-pressed="true">可视化编辑</button>
+          <button class="button" id="cfg-source-mode" aria-pressed="false">YAML 源码</button>
+        </div>
+
+        <div class="panel cfg-loading" id="cfg-loading"><p>正在读取配置…</p></div>
+        <div class="cfg-layout" id="cfg-visual" hidden>
+          <nav class="panel cfg-nav" id="cfg-nav" aria-label="配置分组"></nav>
+          <div class="panel">
+            <div class="panel-head cfg-group-head">
+              <h2 id="cfg-group-title" tabindex="-1"></h2>
+              <select class="cfg-input cfg-picker" id="cfg-category" aria-label="配置分组"></select>
+              <div id="cfg-group-switch" hidden></div>
+              <p class="hint" id="cfg-group-hint"></p>
+            </div>
+            <fieldset class="panel-body cfg-fieldset" id="cfg-fieldset" aria-labelledby="cfg-group-title"></fieldset>
+          </div>
+        </div>
+
+        <div class="panel" id="cfg-source" hidden>
+          <div class="panel-head">
+            <h2>YAML 源码</h2>
+            <span class="hint cfg-source-file" id="cfg-source-path">config.yml</span>
+            <span class="hint cfg-source-shortcut">⌘ / Ctrl + S 保存</span>
+          </div>
+          <div class="panel-body">
+            <textarea class="terminal" id="cfg-text" aria-label="YAML 配置内容" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"></textarea>
+            <p class="hint cfg-note">服务会热加载常用设置。轮询频率、日报时间和订阅源检查时间需重启服务后生效。</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="view" id="view-logs" aria-labelledby="title-logs" hidden>
+        <div class="page-head"><div><h1 id="title-logs" tabindex="-1">运行日志</h1><p>查看服务最近输出的日志。</p></div></div>
+        <div class="panel">
+          <div class="panel-head"><h2>最近日志</h2>
+            <div class="log-controls">
+              <input type="search" id="log-search" aria-label="搜索日志" placeholder="搜索日志">
+              <label class="switch"><input type="checkbox" id="auto-log" checked>自动刷新</label>
+              <button class="button" id="btn-log-refresh">立即刷新</button>
+              <button class="button" id="btn-log-bottom">跳到末尾</button>
+            </div>
+          </div>
+          <div class="panel-body">
+            <pre class="terminal" id="logs" tabindex="0" aria-label="最近日志内容">等待读取日志…</pre>
+            <p class="feedback" id="log-feedback" role="status" hidden></p>
+            <div class="editor-footer hint"><span id="log-count">—</span><span id="log-updated"></span></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="view" id="view-account" aria-labelledby="title-account" hidden>
+        <div class="page-head"><div><h1 id="title-account" tabindex="-1">账号设置</h1><p id="user-current">正在读取 Miniflux 管理员账号…</p></div></div>
+        <div class="account-grid">
+          <form class="panel" id="username-form">
+            <div class="panel-head"><h2>修改用户名</h2></div>
+            <div class="panel-body form-body">
+              <label class="field">新用户名<input id="new-username" autocomplete="username" required></label>
+              <p class="hint">立即应用到 Miniflux。环境变量 ADMIN_USERNAME 用于首次建库。</p>
+              <button class="button primary" id="btn-save-username" type="submit">更新用户名</button>
+              <p class="feedback" id="username-feedback" role="status" hidden></p>
+            </div>
+          </form>
+          <form class="panel" id="password-form">
+            <div class="panel-head"><h2>修改密码</h2></div>
+            <div class="panel-body form-body">
+              <label class="field">新密码<input type="password" id="new-password" autocomplete="new-password" required></label>
+              <label class="field">确认新密码<input type="password" id="new-password2" autocomplete="new-password" required></label>
+              <button class="button primary" id="btn-save-password" type="submit">更新密码</button>
+              <p class="feedback" id="password-feedback" role="status" hidden></p>
+            </div>
+          </form>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<dialog class="panel" id="reload-dialog" aria-labelledby="reload-title">
+  <form method="dialog">
+    <h2 id="reload-title">重新载入配置？</h2>
+    <p>重新载入会丢弃当前未保存的修改。</p>
+    <div class="actions">
+      <button class="button" value="cancel" autofocus>继续编辑</button>
+      <button class="button primary" value="reload">丢弃并重新载入</button>
+    </div>
+  </form>
+</dialog>
+<dialog class="panel" id="prefetch-clear-dialog" aria-labelledby="prefetch-clear-title">
+  <form method="dialog">
+    <h2 id="prefetch-clear-title">清空图片缓存？</h2>
+    <p>已缓存的图片会被删除，文章中的图片链接会保留。再次读取或预热时可能重新下载。</p>
+    <div class="actions">
+      <button class="button" value="cancel" autofocus>取消</button>
+      <button class="button danger" value="clear">确认清空</button>
+    </div>
+  </form>
+</dialog>
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+<script src="admin/assets/config-editor.js"></script>
+<script>
+/** @param {string} id 控件标识 @returns {HTMLElement} 对应控件 */
+const $ = id => document.getElementById(id);
+const pagePath = location.pathname.replace(/\/+$/, '');
+
+// /admin 和兼容入口 /ai/ 共用页面，接口需要继承当前入口的前缀。
+const apiBase = pagePath.replace(/\/admin$/, '') + '/admin/api';
+const views = new Set(['overview', 'config', 'logs', 'account']);
+const log = { lines: [], loaded: false };
+const number = new Intl.NumberFormat('zh-CN');
+const clock = new Intl.DateTimeFormat('zh-CN', { hourCycle: 'h23', timeStyle: 'medium' });
+const dateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'medium', hourCycle: 'h23' });
+let session = null;
+let activeView = '';
+let username = '';
+let jobData = null;
+let imageCache = null;
+
+/**
+ * 请求管理接口；会话结束时取消该会话的请求，避免旧响应回写页面。
+ * @param {string} path API 相对路径
+ * @param {{method?: string, body?: object, auth?: boolean}} options 请求参数
+ * @returns {Promise<object>} 后端 JSON 数据
+ * @throws {Error} 网络故障、服务端拒绝或返回格式异常时抛出
+ */
+async function api(path, { method = 'GET', body, auth = true } = {}) {
+  const owner = auth ? session : null;
+  if (auth && !owner) throw new DOMException('会话已结束', 'AbortError');
+  const response = await fetch(apiBase + path, {
+    method,
+    signal: owner?.controller.signal,
+    cache: 'no-store',
+    ...(body === undefined ? {} : {
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  });
+  const data = await response.json().catch(() => null);
+  if (owner && owner !== session) throw new DOMException('会话已结束', 'AbortError');
+  if (auth && response.status === 401) {
+    showLogin('登录已失效，请重新登录。');
+    throw new DOMException('会话已结束', 'AbortError');
+  }
+  if (!response.ok || !data) {
+    const error = new Error(data?.error || data?.message || `服务返回异常（HTTP ${response.status}）`);
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+/**
+ * 更新反馈文字和颜色；空消息会隐藏对应区域。
+ * @param {string} id 反馈控件标识
+ * @param {string} message 展示文字
+ * @param {string} [tone] 反馈语气
+ * @returns {void}
+ */
+function feedback(id, message, tone = '') {
+  const node = $(id);
+  node.textContent = message;
+  node.dataset.tone = tone;
+  node.hidden = !message;
+}
+
+/**
+ * 短暂提示操作结果。
+ * @param {string} message 展示文字
+ * @param {string} [tone] 反馈语气
+ * @returns {void}
+ */
+function notify(message, tone = '') {
+  const node = document.createElement('div');
+  node.className = 'toast';
+  node.dataset.tone = tone;
+  node.textContent = message;
+  $('toasts').append(node);
+  setTimeout(() => node.remove(), 5000);
+}
+
+/**
+ * 锁定按钮直至异步操作结束，保留按钮内的图标和原始标签。
+ * @param {HTMLButtonElement} button 操作按钮
+ * @param {string} label 等待时的标签
+ * @returns {() => void} 释放按钮的方法
+ */
+function busyButton(button, label) {
+  const content = [...button.childNodes];
+  button.disabled = true;
+  button.textContent = label;
+
+  return () => {
+    button.replaceChildren(...content);
+    button.disabled = false;
+  };
+}
+
+/**
+ * 依照当前会话显示登录页，清除已经失去授权的内容与轮询。
+ * @param {string} [message] 登录入口提示
+ * @returns {void} 更新登录页、主题入口和表单焦点
+ */
+function showLogin(message = '') {
+  if (session) {
+    session.controller.abort();
+    session.timers.forEach(clearInterval);
+    session = null;
+    resetConfig();
+    log.lines = [];
+    log.loaded = false;
+    $('log-search').value = '';
+    $('auto-log').checked = true;
+    $('log-updated').textContent = '';
+    renderLogs();
+    $('diag-rows').replaceChildren();
+    $('diag-summary').textContent = '';
+    $('diagnose-box').hidden = true;
+    $('btn-diagnose').setAttribute('aria-expanded', 'false');
+    $('reload-dialog').close();
+    $('prefetch-clear-dialog').close();
+    $('prefetch-target-details').open = false;
+    $('prefetch-target-feeds').replaceChildren();
+    for (const id of ['test-llm', 'test-mf', 'diagnose-error', 'cfg-feedback', 'log-feedback', 'username-feedback', 'password-feedback', 'prefetch-feedback']) {
+      feedback(id, '');
+    }
+    $('login-password').value = '';
+    $('password-form').reset();
+    $('username-form').reset();
+    $('toasts').replaceChildren();
+    resetStatus();
+    updateConfig();
+  }
+  $('session-check').hidden = true;
+  $('shell').hidden = true;
+  $('login-tools').append($('theme-toggle'));
+  $('login-screen').hidden = false;
+  feedback('login-error', message);
+  $($('login-username').value ? 'login-password' : 'login-username').focus();
+}
+
+/**
+ * 启动已验证的会话，并在用户正在查看对应页面时轮询。
+ * @param {object} data 登录或会话响应
+ * @returns {void} 更新管理台、主题入口并启动轮询
+ */
+function start(data) {
+  session = { controller: new AbortController(), timers: [], reading: new Map() };
+  setUser(data.username || '');
+  $('session-check').hidden = true;
+  $('login-screen').hidden = true;
+  // 移动同一个按钮，登录前后的配色状态和事件绑定随控件保留。
+  $('topbar-identity').before($('theme-toggle'));
+  $('shell').hidden = false;
+  activeView = '';
+  showView(true);
+  loadUser();
+  refreshStatus();
+  session.timers.push(
+    setInterval(() => {
+      if (!document.hidden && activeView === 'overview') refreshStatus();
+    }, 5000),
+    setInterval(() => {
+      if (!document.hidden && activeView === 'logs' && $('auto-log').checked) loadLogs();
+    }, 3000),
+  );
+}
+
+/**
+ * 根据地址片段切换视图，保留配置草稿，并在首次访问时读取对应数据。
+ * @param {boolean} [focus] 是否将焦点移到页面标题
+ * @returns {void}
+ */
+function showView(focus = false) {
+  if (!session || location.hash === '#main') return;
+  const key = location.hash.slice(1);
+  const next = views.has(key) ? key : 'overview';
+  if (next === activeView) return;
+
+  activeView = next;
+  for (const view of views) $('view-' + view).hidden = view !== next;
+  for (const link of document.querySelectorAll('.nav a')) {
+    if (link.hash === '#' + next) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  window.scrollTo(0, 0);
+  if (focus) $('title-' + next).focus({ preventScroll: true });
+  if (next === 'overview') refreshStatus();
+  if (next === 'logs' && (!log.loaded || $('auto-log').checked)) loadLogs();
+  if (next === 'config' && config.saved === null) loadConfig();
+}
+
+/**
+ * 合并同类轮询，避免较慢的旧响应覆盖新状态。
+ * @param {string} key 请求用途
+ * @param {() => Promise<void>} read 读取和渲染方法
+ * @returns {Promise<void>} 本轮读取结束
+ */
+async function once(key, read) {
+  const requests = session?.reading;
+  if (!requests) return;
+  if (requests.has(key)) return requests.get(key);
+  const pending = read();
+  requests.set(key, pending);
+  try {
+    await pending;
+  } finally {
+    requests.delete(key);
+  }
+}
+
+/**
+ * 格式化时间，兼容后端给出的时间戳和展示字符串。
+ * @param {string|number|null} value 原始时间
+ * @returns {string} 本地显示时间
+ */
+function time(value) {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value) : dateTime.format(date);
+}
+
+const jobs = [
+  { key: 'summary', title: '抓取并生成摘要', description: '为符合规则的未读文章生成摘要' },
+  { key: 'daily_news', title: '生成 AI 日报', description: '将累计摘要汇总为日报' },
+  { key: 'feeds_status', title: '检查订阅源状态', description: '汇总抓取失败的订阅源' },
+  { key: 'image_prefetch', title: '图片预热', description: '按配置下载图片并写入缓存' },
+];
+
+/**
+ * 为每项任务创建一次控件，后续状态轮询只更新节点内容，以保留焦点。
+ * @returns {void}
+ */
+function buildJobs() {
+  for (const job of jobs) {
+    const row = document.createElement('div');
+    row.className = 'job';
+    row.innerHTML = '<div><div class="job-title"><h3></h3><span class="state"></span></div><p class="job-meta"></p><p class="reason" hidden></p></div><button class="button" type="button"></button>';
+    const prefetch = job.key === 'image_prefetch';
+    row.querySelector('h3').textContent = prefetch ? '手动预热' : job.title;
+    job.state = row.querySelector('.state');
+    job.meta = row.querySelector('.job-meta');
+    job.reason = row.querySelector('.reason');
+    job.button = row.querySelector('button');
+    job.button.addEventListener('click', () => runJob(job));
+    if (prefetch) {
+      job.button.classList.add('primary');
+      $('prefetch-actions').prepend(job.button);
+    }
+    $(prefetch ? 'prefetch-job' : 'jobs').append(row);
+  }
+}
+
+/**
+ * 生成任务的进度或上次执行说明，保留摘要数量、跳过原因和耗时。
+ * @param {object} value 单项任务状态
+ * @param {string} description 初始说明
+ * @returns {string} 可读运行详情
+ */
+function jobMeta(value, description) {
+  if (value.running) return value.progress?.detail || value.progress?.summary || '任务正在后台执行';
+  if (value.last_error || value.last_detail?.error) return value.last_error || value.last_detail.error;
+  // 预热返回图片统计和说明，避免套用摘要任务的文章计数。
+  if (value.name === 'image_prefetch' && value.last_detail?.reason) return value.last_detail.reason;
+  const d = value.last_detail;
+  if (d?.processed !== undefined) {
+    const skips = [];
+    if (d.skipped_summary) skips.push(`已有摘要 ${d.skipped_summary}`);
+    if (d.skipped_denied) skips.push(`deny_list ${d.skipped_denied}`);
+    const detail = skips.length ? `（${skips.join('、')}）` : '';
+    return `处理 ${d.processed} 条 · 跳过 ${d.skipped ?? 0} 条${detail}${d.elapsed == null ? '' : ` · ${d.elapsed} 秒`}`;
+  }
+  return value.last_end ? `上次执行 ${time(value.last_end)} · 共 ${value.run_count || 0} 次` : description;
+}
+
+/**
+ * 渲染任务列表与运行计数。
+ * @returns {void}
+ */
+function renderJobs() {
+  let running = 0;
+  for (const job of jobs) {
+    const value = jobData?.[job.key] || {};
+    const pending = job.pending === session && session !== null;
+    const prefetch = job.key === 'image_prefetch';
+    if (value.running && !prefetch) running++;
+    const [label, tone] = value.running ? ['运行中', 'warn']
+      : value.last_error || value.last_detail?.ok === false ? ['上次失败', 'err']
+      : value.run_count ? ['上次完成', 'ok']
+      : jobData ? ['待执行', ''] : ['等待读取', ''];
+    job.state.textContent = label;
+    job.state.dataset.tone = tone;
+    job.meta.textContent = jobMeta(value, job.description);
+    const reason = value.running ? '' : value.last_detail?.reason || '';
+    job.reason.textContent = reason;
+    job.reason.hidden = !reason || reason === job.meta.textContent;
+    const clearing = Boolean(session?.clearingImageCache);
+    job.button.disabled = pending || Boolean(value.running) ||
+      (prefetch && (clearing || !jobData || imageCache?.mode?.toLowerCase() === 'off'));
+    if (prefetch) {
+      $('prefetch-clear').disabled = clearing || pending || Boolean(value.running) || !(imageCache?.files > 0);
+    }
+    const action = pending ? '提交中…' : value.running ? '执行中' : '立即执行';
+    if (job.button.textContent !== action) {
+      job.button.textContent = action;
+      job.button.setAttribute('aria-label', action + ' · ' + job.title);
+    }
+  }
+  $('jobs-state').textContent = running ? `${running} 项运行中` : jobData ? '暂无运行任务' : '等待读取';
+  $('jobs-state').dataset.tone = running ? 'warn' : '';
+}
+
+/**
+ * 提交后台任务，刷新运行状态；请求期间禁止重复提交同一任务。
+ * @param {object} job 点击的任务定义
+ * @returns {Promise<void>} 提交与状态刷新结束
+ */
+async function runJob(job) {
+  if (!session || job.button.disabled) return;
+  const owner = session;
+  job.pending = owner;
+  renderJobs();
+
+  try {
+    const result = await api('/trigger/' + job.key, { method: 'POST' });
+    notify(result.message || '任务已提交');
+  } catch (error) {
+    if (error.name !== 'AbortError') notify('触发失败 · ' + error.message, 'err');
+  } finally {
+    if (session === owner) {
+      // 先等触发前已开始的轮询完成，下一次读取才会反映触发结果。
+      await owner.reading.get('status');
+      if (session === owner) {
+        await refreshStatus();
+        job.pending = null;
+        renderJobs();
+      }
+    }
+  }
+}
+
+/**
+ * 清除上一会话留下的运行概览。
+ * @returns {void}
+ */
+function resetStatus() {
+  jobData = null;
+  imageCache = null;
+  for (const id of ['s-entries', 's-news', 's-failed', 'k-model', 'k-llm', 'k-rpm', 'k-mf', 'k-interval', 'k-agents', 'k-next-news', 'k-latest']) {
+    $(id).textContent = '—';
+  }
+  $('hdr-updated').textContent = '等待更新';
+  $('metric-failed').dataset.state = '';
+  renderImageCache();
+  renderPrefetchTarget(null);
+  renderJobs();
+}
+
+/**
+ * 显示缓存容量和保留策略，区分尚未读取、读取失败与实际空缓存。
+ * @returns {void} 更新图片预热面板及其状态提示
+ */
+function renderImageCache() {
+  const cache = imageCache;
+  const enabled = cache?.mode?.toLowerCase() === 'on';
+  const mode = $('prefetch-mode');
+  mode.textContent = cache?.error ? '状态不可用' : cache?.mode ? (enabled ? '已开启' : '已关闭') : '等待读取';
+  mode.dataset.tone = cache?.error ? 'err' : enabled ? 'ok' : '';
+  $('prefetch-files').textContent = cache?.files == null ? '—' : number.format(cache.files);
+  $('prefetch-usage').textContent = cache?.mb == null ? '—' : number.format(cache.mb) + ' MB';
+  const limit = $('prefetch-limit');
+  limit.hidden = cache?.max_mb == null;
+  limit.textContent = cache?.max_mb > 0 ? '上限 ' + number.format(cache.max_mb / 1024) + ' GB' : '不限容量';
+  $('prefetch-retention').textContent = cache?.max_age_days == null ? '—' :
+    cache.max_age_days > 0 ? number.format(cache.max_age_days) + ' 天' : '不限期限';
+  feedback('prefetch-stats-error', cache?.error ? '读取图片缓存统计失败。' : '', 'err');
+}
+
+/**
+ * 用实际生效的配置说明预热范围，详情仅显示应用会采用的订阅源规则。
+ * @param {object|null} target 预热范围或空状态
+ * @returns {void} 更新概览中的目标摘要与规则
+ */
+function renderPrefetchTarget(target) {
+  $('prefetch-target').hidden = !target;
+  if (!target) return;
+
+  const { allow, deny, domains } = target;
+  const sources = allow == null ? (deny?.length ? '全部订阅源（含排除规则）' : '全部订阅源') :
+    (allow.length ? '仅匹配指定订阅源' : '没有参与预热的订阅源');
+  $('prefetch-target-summary').textContent = [sources, target.include_read ? '未读和已读' : '仅未读'].join(' · ');
+  const rules = $('prefetch-target-rules');
+  const feedRules = allow == null ? (deny?.length ? '排除：' + String(deny) : '自动排除内部订阅源') :
+    (allow.length ? '匹配：' + String(allow) : '');
+  const domainRules = domains?.length ? '图片域名：' + domains.join('、') : '图片域名：允许公网域名';
+  const text = [feedRules, domainRules].filter(Boolean).join(' · ');
+  if (rules.textContent !== text) {
+    // 配置热加载后收起旧的匹配结果，下次展开时读取新范围。
+    $('prefetch-target-details').open = false;
+    rules.textContent = text;
+  }
+}
+
+/**
+ * 展开详情时读取匹配的订阅源名称；失败后重新展开可重试。
+ * @returns {Promise<void>} 目标列表读取及界面更新结束
+ */
+async function loadPrefetchTargetFeeds() {
+  await once('prefetch-target-feeds', async () => {
+    const list = $('prefetch-target-feeds');
+    const state = $('prefetch-target-state');
+    list.hidden = true;
+    state.textContent = '正在读取订阅源…';
+    try {
+      const { feeds } = await api('/config/feeds?scope=image_prefetch');
+      const items = feeds.map(feed => {
+        const item = document.createElement('li');
+        item.textContent = feed.title;
+        return item;
+      });
+      list.replaceChildren(...items);
+      list.hidden = !items.length;
+      state.textContent = items.length ? `匹配 ${number.format(items.length)} 个订阅源` : '当前没有匹配的订阅源';
+    } catch (error) {
+      if (error.name !== 'AbortError') state.textContent = '读取失败，收起后重新展开可重试。';
+    }
+  });
+}
+
+/**
+ * 清理当前缓存并重新读取统计；会话结束后取消请求和界面更新。
+ * @returns {Promise<void>} 清理及状态刷新完成
+ */
+async function clearPrefetchCache() {
+  if (!session || $('prefetch-clear').disabled) return;
+  const owner = session;
+  owner.clearingImageCache = true;
+  renderJobs();
+  feedback('prefetch-feedback', '正在清空图片缓存…');
+  try {
+    const result = await api('/image-cache/clear', { method: 'POST' });
+    feedback('prefetch-feedback', `已清空 ${number.format(result.removed_files)} 个文件，释放 ${number.format(result.freed_mb)} MB。`, 'ok');
+    // 先等待可能携带旧容量的轮询，再刷新清理后的统计。
+    await owner.reading.get('status');
+    if (session === owner) await refreshStatus();
+  } catch (error) {
+    if (error.name !== 'AbortError') feedback('prefetch-feedback', '清空失败 · ' + error.message, 'err');
+  } finally {
+    if (session === owner) {
+      owner.clearingImageCache = false;
+      renderJobs();
+    }
+  }
+}
+
+/**
+ * 读取并呈现运行状态；轮询错误保留最近一次成功数据。
+ * @param {boolean} [manual] 是否源自显式刷新
+ * @returns {Promise<void>} 本次刷新结束
+ */
+async function refreshStatus(manual = false) {
+  await once('status', async () => {
+    const release = manual ? busyButton($('btn-refresh'), '刷新中…') : null;
+    try {
+      const d = await api('/status');
+      $('hdr-updated').textContent = '更新于 ' + clock.format(new Date());
+      $('s-entries').textContent = d.entries.count == null ? '—' : number.format(d.entries.count);
+      $('s-news').textContent = d.ai_news.pending ? '有' : '无';
+      $('s-failed').textContent = d.feeds_status.failed_count == null ? '—' : number.format(d.feeds_status.failed_count);
+      $('metric-failed').dataset.state = d.feeds_status.failed_count > 0 ? 'warn' : '';
+      $('k-model').textContent = d.llm.model || '—';
+      $('k-llm').textContent = [d.llm.provider, d.llm.base_url].filter(Boolean).join(' · ') || '—';
+      $('k-rpm').textContent = `${d.llm.rpm ?? '—'} RPM / ${d.llm.max_workers ?? '—'} 线程`;
+      $('k-mf').textContent = d.miniflux.base_url || '—';
+      $('k-interval').textContent = d.miniflux.schedule_interval == null ? '未设置轮询' : `每 ${d.miniflux.schedule_interval} 分钟轮询`;
+      $('k-agents').textContent = (d.agents || []).map(name =>
+        (d.enabled_agents || []).includes(name) ? name : name + '（已关闭）').join('、') || '—';
+      $('k-next-news').textContent = time(d.next_runs.ai_news);
+      $('k-latest').textContent = time(d.entries.latest);
+      jobData = d.jobs || {};
+      imageCache = d.image_cache || null;
+      renderImageCache();
+      renderPrefetchTarget(d.image_prefetch_target);
+      renderJobs();
+    } catch (error) {
+      if (error.name !== 'AbortError') {
+        $('hdr-updated').textContent = jobData ? '刷新失败，显示上次数据' : '状态读取失败';
+        if (manual) notify(error.message, 'err');
+      }
+    } finally {
+      release?.();
+    }
+  });
+}
+
+/**
+ * 展示最近日志并在浏览旧日志时维持滚动位置。
+ * @param {boolean} [follow] 是否继续跟随末尾
+ * @returns {void}
+ */
+function renderLogs(follow = false) {
+  const pre = $('logs');
+  const query = $('log-search').value.trim().toLowerCase();
+  const lines = query ? log.lines.filter(line => line.toLowerCase().includes(query)) : log.lines;
+  const message = !log.loaded ? '等待读取日志…' : query ? '没有匹配的日志。' : '暂无日志。';
+  const text = lines.join('\n') || message;
+  if (pre.textContent !== text) pre.textContent = text;
+  if (follow) pre.scrollTop = pre.scrollHeight;
+  $('log-count').textContent = log.loaded ? `${lines.length} / ${log.lines.length} 行` : '—';
+}
+
+/**
+ * 请求最新日志；切换自动刷新只影响定时轮询。
+ * @param {boolean} [manual] 是否由用户主动刷新
+ * @returns {Promise<void>} 日志读取结束
+ */
+async function loadLogs(manual = false) {
+  await once('logs', async () => {
+    const release = manual ? busyButton($('btn-log-refresh'), '读取中…') : null;
+    try {
+      const data = await api('/logs');
+      const pre = $('logs');
+      const follow = !log.loaded || pre.scrollHeight - pre.scrollTop - pre.clientHeight < 32;
+      log.lines = data.lines || [];
+      log.loaded = true;
+      renderLogs(follow);
+      $('log-updated').textContent = '更新于 ' + clock.format(new Date());
+      feedback('log-feedback', '');
+    } catch (error) {
+      if (error.name !== 'AbortError') feedback('log-feedback', '读取日志失败 · ' + error.message, 'err');
+    } finally {
+      release?.();
+    }
+  });
+}
+
+/**
+ * 测试后端连接并保留结果，方便比较两个服务的响应。
+ * @param {'llm'|'mf'} target 测试对象
+ * @returns {Promise<void>} 连通测试结束
+ */
+async function testConnection(target) {
+  const id = 'test-' + target;
+  const service = target === 'llm' ? 'LLM' : 'Miniflux';
+  const release = busyButton($('btn-' + id), '测试中…');
+  feedback(id, '');
+  try {
+    const data = await api('/test/' + service.toLowerCase(), { method: 'POST' });
+    const detail = target === 'llm' ? data.reply : data.user;
+    feedback(id, `${service} 连接正常 · ${data.elapsed_ms} ms${detail ? ' · ' + detail : ''}`, 'ok');
+  } catch (error) {
+    if (error.name !== 'AbortError') feedback(id, service + ' 连接失败 · ' + error.message, 'err');
+  } finally {
+    release();
+  }
+}
+
+/**
+ * 构建未读诊断表格，通过文本节点展示订阅源地址与统计。
+ * @param {object} data 诊断响应
+ * @returns {void}
+ */
+function renderDiagnosis(data) {
+  let summarized = 0;
+  let builtin = 0;
+  let denied = 0;
+  const rows = document.createDocumentFragment();
+
+  for (const site of data.by_site || []) {
+    // 接口按来源返回汇总，扣除分别计数的内置来源后得到 deny_list 余量。
+    const skipped = Math.max(0, site.unread - site.will_process - site.has_summary - site.builtin_deny);
+    summarized += site.has_summary;
+    builtin += site.builtin_deny;
+    denied += skipped;
+
+    const row = document.createElement('tr');
+    for (const value of [site.site || site.feed_url || '—', site.unread, site.will_process, site.has_summary, site.builtin_deny, skipped]) {
+      row.insertCell().textContent = value;
+    }
+    if (site.feed_url && site.site && site.feed_url !== site.site) {
+      const url = document.createElement('small');
+      url.textContent = site.feed_url;
+      row.cells[0].append(url);
+    }
+    rows.append(row);
+  }
+  if (!rows.firstChild) {
+    const row = document.createElement('tr');
+    const cell = row.insertCell();
+    cell.colSpan = 6;
+    cell.textContent = '暂无未读订阅源。';
+    rows.append(row);
+  }
+  $('diag-rows').replaceChildren(rows);
+  $('diagnose-box').hidden = false;
+  $('btn-diagnose').setAttribute('aria-expanded', 'true');
+  $('diag-summary').textContent = `未读 ${data.unread_total} 条 · 会处理 ${data.will_process} 条 · 已有摘要 ${summarized} 条 · 内部源 ${builtin} 条 · deny_list ${denied} 条`;
+}
+
+/**
+ * 查询未读诊断；失败时保留上次结果供参考。
+ * @returns {Promise<void>} 诊断结束
+ */
+async function diagnose() {
+  const release = busyButton($('btn-diagnose'), '诊断中…');
+  feedback('diagnose-error', '');
+  try {
+    renderDiagnosis(await api('/diagnose'));
+  } catch (error) {
+    if (error.name !== 'AbortError') feedback('diagnose-error', '诊断失败 · ' + error.message, 'err');
+  } finally {
+    release();
+  }
+}
+
+/**
+ * 同步账号表单和页头的用户名。
+ * @param {string} name Miniflux 用户名
+ * @returns {void}
+ */
+function setUser(name) {
+  username = name;
+  $('hdr-user').textContent = name || '管理员';
+  $('hdr-user').title = name;
+  $('avatar').textContent = [...name][0]?.toUpperCase() || 'M';
+  $('user-current').textContent = name ? '当前 Miniflux 用户 · ' + name : '当前 Miniflux 用户 · 未知';
+}
+
+/**
+ * 读取 Miniflux API 账号，读取失败时保留会话中的用户名。
+ * @returns {Promise<void>} 读取结束
+ */
+async function loadUser() {
+  try {
+    const d = await api('/user');
+    setUser(d.username || username);
+  } catch (error) {
+    if (error.name !== 'AbortError') $('user-current').textContent = '读取 Miniflux 账号失败 · ' + error.message;
+  }
+}
+
+/**
+ * 校验并更新用户提交的账号凭据。
+ * @param {SubmitEvent} event 表单提交事件
+ * @param {'username'|'password'} field 要更新的凭据
+ * @returns {Promise<void>} 提交结束
+ */
+async function updateUser(event, field) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const input = $('new-' + field);
+  const id = field + '-feedback';
+  const value = field === 'username' ? input.value.trim() : input.value;
+  const button = $('btn-save-' + field);
+  if (button.disabled) return;
+  if (!value) return feedback(id, '请输入新用户名', 'err');
+  if (field === 'username' && value === username) return feedback(id, '用户名没有变化');
+  if (field === 'password' && value !== $('new-password2').value) {
+    $('new-password2').focus();
+    return feedback(id, '两次输入的密码不一致', 'err');
+  }
+  const release = busyButton(button, '提交中…');
+  feedback(id, '');
+
+  try {
+    const data = await api('/user/' + field, { method: 'POST', body: { [field]: value } });
+    if (field === 'username') setUser(data.username || value);
+    form.reset();
+    feedback(id, data.message || '已更新', 'ok');
+  } catch (error) {
+    if (error.name !== 'AbortError') feedback(id, '修改失败 · ' + error.message, 'err');
+  } finally {
+    release();
+  }
+}
+
+/**
+ * 提交登录表单，成功后启动已验证的控制台会话。
+ * @param {SubmitEvent} event 登录表单的提交事件
+ * @returns {Promise<void>} 登录请求结束
+ */
+async function login(event) {
+  event.preventDefault();
+  const user = $('login-username').value.trim();
+  const pass = $('login-password').value;
+  if (!user || !pass) return feedback('login-error', '请输入用户名和密码');
+  const release = busyButton($('btn-login'), '登录中…');
+  feedback('login-error', '');
+
+  try {
+    const data = await api('/login', { method: 'POST', body: { username: user, password: pass }, auth: false });
+    $('login-password').value = '';
+    start(data);
+  } catch (error) {
+    feedback('login-error', error.message);
+  } finally {
+    release();
+  }
+}
+
+/**
+ * 尝试恢复已有会话；失败时显示可操作的登录表单。
+ * @returns {Promise<void>} 会话检查结束
+ */
+async function checkSession() {
+  try {
+    const data = await api('/session', { auth: false });
+    if (data.authenticated) start(data);
+    else showLogin();
+  } catch (error) {
+    showLogin(error.status === 401 ? '' : '会话检查失败 · ' + error.message);
+  }
+}
+
+/**
+ * 结束当前会话；服务端确认成功后才清理页面。
+ * @returns {Promise<void>} 登出请求结束
+ */
+async function logout() {
+  if (isDirty() && !window.confirm('退出会丢弃未保存的配置修改。确定退出？')) return;
+  const release = busyButton($('btn-logout'), '退出中…');
+  try {
+    await api('/logout', { method: 'POST', auth: false });
+    showLogin();
+  } catch (error) {
+    if (error.name !== 'AbortError') notify('退出失败 · ' + error.message, 'err');
+  } finally {
+    release();
+  }
+}
+
+buildJobs();
+renderJobs();
+window.addEventListener('hashchange', () => showView(true));
+document.querySelector('.skip').addEventListener('click', event => {
+  event.preventDefault();
+  $('main').focus();
+});
+$('login-form').addEventListener('submit', login);
+$('btn-logout').addEventListener('click', logout);
+$('btn-refresh').addEventListener('click', () => refreshStatus(true));
+$('btn-test-llm').addEventListener('click', () => testConnection('llm'));
+$('btn-test-mf').addEventListener('click', () => testConnection('mf'));
+$('btn-diagnose').addEventListener('click', diagnose);
+$('btn-close-diagnose').addEventListener('click', () => {
+  $('diagnose-box').hidden = true;
+  $('btn-diagnose').setAttribute('aria-expanded', 'false');
+  $('btn-diagnose').focus();
+});
+initConfigEditor();
+$('prefetch-target-details').addEventListener('toggle', event => {
+  if (event.currentTarget.open) loadPrefetchTargetFeeds();
+});
+$('prefetch-settings').addEventListener('click', () => {
+  config.group = 'image_prefetch';
+  if (config.saved?.values) {
+    // 源码草稿仍由编辑器原有规则保护，避免跳转时覆盖改动。
+    setConfigMode('visual');
+    if (config.mode === 'visual') renderConfigGroup();
+  }
+});
+$('prefetch-clear').addEventListener('click', () => {
+  const dialog = $('prefetch-clear-dialog');
+  dialog.returnValue = '';
+  dialog.showModal();
+});
+$('prefetch-clear-dialog').addEventListener('close', event => {
+  if (event.currentTarget.returnValue === 'clear') clearPrefetchCache();
+});
+$('view-config').addEventListener('keydown', event => {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+    event.preventDefault();
+    saveConfig();
+  }
+});
+window.addEventListener('beforeunload', event => {
+  if (isDirty()) event.preventDefault();
+});
+$('auto-log').addEventListener('change', () => {
+  if ($('auto-log').checked) loadLogs();
+});
+$('log-search').addEventListener('input', () => {
+  $('logs').scrollTop = 0;
+  renderLogs();
+});
+$('btn-log-refresh').addEventListener('click', () => loadLogs(true));
+$('btn-log-bottom').addEventListener('click', () => {
+  $('logs').scrollTop = $('logs').scrollHeight;
+});
+$('username-form').addEventListener('submit', event => updateUser(event, 'username'));
+$('password-form').addEventListener('submit', event => updateUser(event, 'password'));
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  if (activeView === 'overview') refreshStatus();
+  if (activeView === 'logs' && $('auto-log').checked) loadLogs();
+});
+checkSession();
+</script>
+</body>
+</html>

@@ -9,7 +9,7 @@ from urllib.parse import urljoin
 
 logger = logging.getLogger(__name__)
 
-FEEDS_STATUS_FILE = Path("feeds_status.json")
+FEEDS_STATUS_FILE = Path("data/feeds_status.json")
 FEEDS_STATUS_FEED_ID = "https://feeds-status.miniflux"
 FEEDS_STATUS_FEED_TITLE = "Miniflux Feeds Status"
 FEEDS_STATUS_FEED_PATH = "/rss/feeds-status"
