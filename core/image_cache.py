@@ -81,6 +81,7 @@ class ImageCache:
         self.max_age_seconds = int(max_age_days) * 86400
         self._lock = threading.Lock()
         self._index = {}
+        self.last_read_cleanup = None
         self._index_path = os.path.join(root, 'index.json')
         os.makedirs(root, exist_ok=True)
         self._load_index()
@@ -246,6 +247,34 @@ class ImageCache:
         return {'files': files, 'bytes': size}
 
     # ---------------- LRU 淘汰 ----------------
+
+    def evict_read(self, hashes):
+        """批量删除仅由过期已读文章引用的图片。
+
+        :param set[str] hashes: 已通过完整引用检查的图片哈希。
+        :return tuple[int, int]: 实际删除文件数和释放字节数。
+        :side effect: 删除磁盘文件，更新内存索引并一次性落盘。
+        """
+        removed = freed = 0
+        with self._lock:
+            for key in hashes.intersection(self._index):
+                item = self._index[key]
+                try:
+                    os.unlink(self.path_for(key, item.get('ext') or '.bin'))
+                except FileNotFoundError:
+                    # 文件已不存在（上次删后索引未落盘），照常清掉索引残留，避免下轮重复告警。
+                    pass
+                except OSError as exc:
+                    # 保留索引，以便下轮重试。
+                    logger.warning(f'已读图片删除失败: {exc}')
+                    continue
+                del self._index[key]
+                removed += 1
+                freed += item.get('size', 0)
+
+            if removed:
+                self._save_index()
+        return removed, freed
 
     def evict(self):
         """按 LRU + 年龄淘汰。返回 (删除数, 释放字节)。"""

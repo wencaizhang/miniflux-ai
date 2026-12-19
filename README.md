@@ -93,6 +93,19 @@ docker-compose up -d
 2. Run the script: `python main.py`
 3. The script will fetch unread RSS entries, process them with the LLM, and update the content in Miniflux.
 
+## 图片预热与已读清理
+
+在 `config.yml` 中配置 `image_prefetch` 后，预热任务会下载正文图片并改写为本地代理地址。缓存淘汰有三种机制：
+
+- **容量上限**（`storage.max_size`）：按 LRU 删到水位以下。
+- **未访问期限**（`storage.max_age_days`）：超过期限的图片被清理，`0` 表示不限。
+- **已读清理**（`storage.cleanup_read`，默认关闭）：每次预热结束后扫描 Miniflux 全部有效条目，仅当一张图片的所有引用文章都已读、且最近变更时间早于 `storage.read_retention_days` 天（默认 1，填 `0` 表示下次预热即可清理）时才删除。仍有未读文章引用、或文章时间无法确认时，图片会被保留。
+
+注意：
+
+- 已读清理每轮都会分页拉取当前 API Key 用户的全部文章正文，文章数量多时会明显增加预热耗时和 Miniflux 负载；它不覆盖其他用户及已被 Miniflux 清除的文章，请按需在单用户部署下启用。
+- 扫描失败或数据异常时本轮跳过清理，容量与超龄淘汰不受影响。
+
 ## Roadmap
 - [x] Add daily summary(by title, Summary of existing AI)
   - [x] Add Morning and Evening News（e.g. 9/24: AI Morning News, 9/24: AI Evening News）

@@ -75,3 +75,16 @@ feeds_status:
   url: http://miniflux_ai
   # 默认每天 09:00 执行一次
   schedule: "09:00"
+
+# 图片预热（按需开启）
+# image_prefetch:
+#   mode: on                     # off（默认） / on
+#   proxy_base_url: ""           # 图片代理前缀，mode=on 时必填
+#   include_read: false          # 是否连同已读文章一起预热
+#   image_attrs: [src]           # 识别的图片属性，缺省用内置默认列表
+#   storage:
+#     dir: /app/data/image-cache
+#     max_size: 2G               # 缓存容量上限，留空默认 2 GB
+#     max_age_days: 30           # 未访问超龄清理，0 表示不限期限
+#     cleanup_read: false        # 自动清理已读图片，默认关闭
+#     read_retention_days: 1     # 已读图片保留天数，0 表示下次预热即可清理

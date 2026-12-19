@@ -266,6 +266,16 @@ class Config:
         from core.image_cache import _parse_size  # 避免顶层循环导入
         self.image_prefetch_max_size = _parse_size(storage.get('max_size'), 2 * 1024 ** 3)
         self.image_prefetch_max_age_days = int(storage.get('max_age_days', 30) or 0)
+        # 旧配置需显式开启，避免升级后意外删除现有图片。
+        cleanup = storage.get('cleanup_read', False)
+        days = storage.get('read_retention_days', 1)
+        if not isinstance(cleanup, bool):
+            raise ConfigError('image_prefetch.storage.cleanup_read 必须为布尔值')
+        if type(days) is not int or days < 0:
+            raise ConfigError('image_prefetch.storage.read_retention_days 必须为非负整数')
+        self.image_prefetch_cleanup_read = cleanup
+        self.image_prefetch_read_retention_days = days
+
         self.image_prefetch_workers = int(ip.get('workers', 8) or 8)
         self.image_prefetch_timeout = float(ip.get('timeout', 15) or 15)
         self.image_prefetch_max_bytes = _parse_size(ip.get('max_bytes'), 20 * 1024 ** 2)

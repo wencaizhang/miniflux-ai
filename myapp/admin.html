@@ -194,6 +194,7 @@
   .prefetch-stat:first-child { padding-inline-start: 0; }
   .prefetch-stat + .prefetch-stat { border-inline-start: 1px solid var(--line); }
   .prefetch-stat dd { margin-top: 4px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .prefetch-stat:last-child { grid-column: 1 / -1; border: 0; padding: 8px 0 0; }
   .prefetch-stat dd.hint { font-weight: 400; }
   .prefetch-target { padding-block: 12px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
   .prefetch-target h3 { font-size: 14px; margin-bottom: 4px; }
@@ -411,9 +412,10 @@
     .metric p { font-size: 12px; }
     .panel-head { padding: 12px 13px; }
     .panel-body { padding: 13px; }
-    /* 两项容量统计并排，保留期限放到次要信息行，避免窄屏数字和单位折行。 */
+    /* 窄屏第二行并排展示未访问期限与已读清理结果。 */
     .prefetch-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .prefetch-stat:last-child { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 8px; border: 0; padding: 4px 0 0; }
+    .prefetch-stat:nth-child(3) { border: 0; padding-inline-start: 0; }
+    .prefetch-stat:last-child { grid-column: auto; border-inline-start: 1px solid var(--line); padding: 0 12px; }
     .prefetch-stat:last-child dd { font-size: 12px; font-weight: 600; }
     #prefetch-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
     #prefetch-actions .primary { grid-column: 1 / -1; }
@@ -507,7 +509,8 @@
             <dl class="prefetch-stats">
               <div class="prefetch-stat"><dt class="hint">缓存文件</dt><dd id="prefetch-files">—</dd></div>
               <div class="prefetch-stat"><dt class="hint">已用容量</dt><dd id="prefetch-usage">—</dd><dd class="hint" id="prefetch-limit" hidden></dd></div>
-              <div class="prefetch-stat"><dt class="hint">保留期限</dt><dd id="prefetch-retention">—</dd></div>
+              <div class="prefetch-stat"><dt class="hint">未访问期限</dt><dd id="prefetch-retention">—</dd></div>
+              <div class="prefetch-stat"><dt class="hint">最近已读清理</dt><dd id="prefetch-read-cleanup">—</dd></div>
             </dl>
             <p class="feedback" id="prefetch-stats-error" hidden></p>
             <section class="prefetch-target" aria-labelledby="prefetch-target-title" id="prefetch-target" hidden>
@@ -1059,6 +1062,7 @@ function renderImageCache() {
   const limit = $('prefetch-limit');
   limit.hidden = cache?.max_mb == null;
   limit.textContent = cache?.max_mb > 0 ? '上限 ' + number.format(cache.max_mb / 1024) + ' GB' : '不限容量';
+  $('prefetch-read-cleanup').textContent = cache?.read_cleanup ?? '—';
   $('prefetch-retention').textContent = cache?.max_age_days == null ? '—' :
     cache.max_age_days > 0 ? number.format(cache.max_age_days) + ' 天' : '不限期限';
   feedback('prefetch-stats-error', cache?.error ? '读取图片缓存统计失败。' : '', 'err');

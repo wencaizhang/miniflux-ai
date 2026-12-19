@@ -39,7 +39,9 @@ const configGroups = [
     ['proxy_base_url', '图片代理地址', 'text'],
     ['storage.dir', '缓存目录', 'text'],
     ['storage.max_size', '缓存容量上限', 'size', '留空使用默认值 2 GB。', ['2', 'GB']],
-    ['storage.max_age_days', '按天清理缓存', 'retention', '关闭后按缓存容量清理。'],
+    ['storage.max_age_days', '按天清理缓存', 'retention', '关闭后仍按容量和已读清理设置执行。'],
+    ['storage.cleanup_read', '自动清理已读图片', 'switch', '随预热执行，未读文章共用的图片会保留。'],
+    ['storage.read_retention_days', '已读图片保留天数', 'integer', '从已读文章最近变更起算，默认 1 天，填 0 表示下次预热即可清理。', '天'],
     ['workers', '下载并发数', 'integer', '', '个'],
     ['timeout', '单张图片超时', 'number', '', '秒'],
     ['max_bytes', '单张图片大小上限', 'size', '留空使用默认值 20 MB。', ['20', 'MB']],
@@ -717,7 +719,7 @@ function configField(parent, definition) {
           const raw = text.trim();
           if (!raw || isConfigReference(raw)) return commit(raw || undefined);
           const number = Number(raw);
-          const zeroAllowed = ['schedule_interval', 'storage.max_age_days'].includes(key);
+          const zeroAllowed = ['schedule_interval', 'storage.max_age_days', 'storage.read_retention_days'].includes(key);
           const valid = Number.isFinite(number) && (zeroAllowed ? number >= 0 : number > 0) &&
             (kind === 'number' || Number.isSafeInteger(number));
           const limit = zeroAllowed ? '非负' : '正';

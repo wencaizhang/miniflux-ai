@@ -76,3 +76,16 @@ feeds_status:
   url: http://miniflux_ai
   # Default: run once per day at 09:00
   schedule: "09:00"
+
+# Image prefetch (opt-in)
+# image_prefetch:
+#   mode: on                     # off (default) / on
+#   proxy_base_url: ""           # image proxy prefix, required when mode=on
+#   include_read: false          # also prefetch images for read entries
+#   image_attrs: [src]           # image attributes to scan, defaults to built-in list
+#   storage:
+#     dir: /app/data/image-cache
+#     max_size: 2G               # cache capacity cap, defaults to 2 GB
+#     max_age_days: 30           # evict untouched files after N days, 0 = no limit
+#     cleanup_read: false        # auto-evict images of read entries, off by default
+#     read_retention_days: 1     # keep read-entry images for N days, 0 = evict on next run

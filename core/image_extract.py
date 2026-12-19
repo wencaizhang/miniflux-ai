@@ -241,13 +241,14 @@ def host_allowed(url, patterns):
 
 # ---------------- 提取 ----------------
 
-def extract_images(html, base_url=None, attrs=None, domains=None, *, pending_only=False):
+def extract_images(html, base_url=None, attrs=None, domains=None, *, pending_only=False, record_hits=True):
     """提取图片地址，并保留首次出现的顺序。
 
     :param str html: 条目正文。
     :param str | None base_url: 补全相对地址时使用的文章 URL。
     :param list[str] | None attrs: 待检查的图片属性。
     :param list[str] | None domains: 可选域名限制。
+    :param bool record_hits: 清理扫描关闭计数，避免重复累计预热属性命中。
     :param bool pending_only: 跳过已使用当前前缀的图片。
     :return tuple[list[str], list[str]]: 去重后的图片地址与命中的属性名。
     :side effect: 更新属性命中统计，配置域名限制时可能查询 DNS。
@@ -280,7 +281,7 @@ def extract_images(html, base_url=None, attrs=None, domains=None, *, pending_onl
                 seen_set.add(url)
                 seen.append(url)
 
-    if hit_attrs:
+    if record_hits and hit_attrs:
         record_attr_hits(hit_attrs)
     return seen, hit_attrs
 

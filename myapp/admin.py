@@ -217,6 +217,8 @@ def _image_cache_meta(config):
             'mb': round(st['bytes'] / 1024 / 1024, 1),
             'max_mb': round(getattr(config, 'image_prefetch_max_size', 0) / 1024 / 1024, 1),
             'max_age_days': getattr(config, 'image_prefetch_max_age_days', 0),
+            'read_cleanup': (cache.last_read_cleanup or '等待首次检查')
+                            if getattr(config, 'image_prefetch_cleanup_read', False) else '已关闭',
             'attr_hits': attr_hit_stats(),
             'dir': getattr(config, 'image_prefetch_dir', None),
         }

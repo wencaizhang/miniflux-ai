@@ -22,6 +22,7 @@ from core.image_extract import (
     rewrite_images,
     set_proxy_base,
 )
+from core.read_cleanup import expired_image_hashes
 from core.proxy_base import get_last, resolve as resolve_proxy_base, set_last
 
 # 内部自建 feed 一律不预热。
@@ -359,6 +360,21 @@ def prefetch_images(config=None, miniflux_client=None, include_read=None):
             if idx % 10 == 0 or idx == len(plan):
                 report_progress('rewriting', f'改写正文 {idx}/{len(plan)}')
 
+        cleanup_summary = ''
+        if getattr(config, 'image_prefetch_cleanup_read', False):
+            try:
+                cutoff = start - config.image_prefetch_read_retention_days * 86400
+                hashes = expired_image_hashes(miniflux_client, c['attrs'], cutoff)
+                count, size = cache.evict_read(hashes)
+                stats['read_evicted'] = count
+                stats['read_freed_bytes'] = size
+                cleanup_summary = f'已读清理 {count} 张，释放 {size / 1024 ** 2:.2f} MB'
+            except Exception as exc:
+                # 引用检查失败不能阻断原有容量和超龄淘汰。
+                logger.warning(f'已读图片清理未完成: {exc}')
+                cleanup_summary = '已读清理未完成，详见日志'
+            cache.last_read_cleanup = cleanup_summary
+
         # 每跑一轮顺手淘汰一次，保证容量不会无声涨上去
         removed, freed = cache.evict()
         stats['evicted'] = removed
@@ -374,6 +390,8 @@ def prefetch_images(config=None, miniflux_client=None, include_read=None):
             f'下载 {stats["downloaded"]} 张 · 命中缓存 {stats["cache_hit"]} 张 · '
             f'失败 {stats["failed"]}'
         )
+        if cleanup_summary:
+            stats['reason'] += ' · ' + cleanup_summary
         logger.info(f'[图片预热] 完成：{stats["reason"]}（{stats["elapsed"]}s）')
         return stats
 
